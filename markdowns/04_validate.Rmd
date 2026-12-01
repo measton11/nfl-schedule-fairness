@@ -192,6 +192,60 @@ tg |>
   theme_minimal()
 ```
 
+```{r weather-effect}
+# Outdoor games only: road team results by game-day conditions
+weather_effect <- tg |>
+  filter(completed, !indoor, home_away == "away", !is.na(temp_max_f)) |>
+  mutate(conditions = case_when(
+    cold_game         ~ "Cold (under 40°F)",
+    windy_game        ~ "Windy (20+ mph)",
+    precip_in >= 0.25 ~ "Rain",
+    TRUE              ~ "Normal"
+  )) |>
+  group_by(conditions) |>
+  summarise(
+    games            = n(),
+    road_win_pct     = round(mean(win_value), 3),
+    avg_total_points = round(mean(points_for + points_against), 1)
+  )
+
+weather_effect
+
+weather_effect |>
+  ggplot(aes(reorder(conditions, avg_total_points), avg_total_points)) +
+  geom_col() +
+  labs(title = "Average total points by game-day weather (outdoor games)",
+       x = NULL, y = "Total points per game") +
+  theme_minimal()
+```
+
+```{r cold-by-team-type}
+# Each team's home stadium: indoor or not, and how far north
+home_climate <- tg |>
+  filter(venue == home_venue) |>
+  distinct(season, team, home_indoor = indoor, home_lat = game_lat)
+
+road_outdoor <- tg |>
+  filter(completed, home_away == "away", !indoor, !is.na(temp_max_f)) |>
+  left_join(home_climate, by = c("season", "team")) |>
+  mutate(
+    team_type = if_else(home_indoor | home_lat < 36, "Dome / warm-weather team", "Cold-weather team"),
+    weather   = if_else(cold_game, "Cold game (under 40°F)", "Not cold")
+  )
+
+# 1. Does the cold hurt warm-weather teams more?
+road_outdoor |>
+  group_by(team_type, weather) |>
+  summarise(games = n(), road_win_pct = round(mean(win_value), 3), .groups = "drop")
+
+# 2. Which warm-weather teams get sent into the cold most often? (2015-2025)
+road_outdoor |>
+  filter(team_type == "Dome / warm-weather team", season <= 2025) |>
+  group_by(team) |>
+  summarise(cold_road_games = sum(cold_game)) |>
+  arrange(desc(cold_road_games))
+```
+
 ### Team-season summary for the dashboard
 
 What one row is: one team in one season, with its schedule factors, a combined schedule difficulty score, and its record.

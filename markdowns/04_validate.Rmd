@@ -10,12 +10,247 @@ output:
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 ```
 
+```{r packages}
+library(tidyverse)
+library(skimr)
+
+tg <- read_csv("../data/processed/team_games_final.csv",
+               col_types = cols(game_id = col_character()))
+
+valid_teams <- c("ARI","ATL","BAL","BUF","CAR","CHI","CIN","CLE","DAL","DEN","DET","GB",
+                 "HOU","IND","JAX","KC","LAC","LAR","LV","MIA","MIN","NE","NO","NYG",
+                 "NYJ","PHI","PIT","SEA","SF","TB","TEN","WSH")
+```
+
 ## Validation rules
+
+Each row of the final dataset (one team in one game) is checked against these rules:
+
+| # | Rule | Type |
+|---|---|---|
+| 1 | Each team appears once per game | Duplicate |
+| 2 | Each game has exactly 2 rows (one per team) | Duplicate |
+| 3 | Each team plays 16 games per season (2015–2020) or 17 (2021–2026) | Duplicate / missing |
+| 4 | Team codes are one of the 32 current franchises | Invalid category |
+| 5 | A team never plays itself | Invalid category |
+| 6 | Week is between 1 and 18 | Impossible value |
+| 7 | Scores are between 0 and 80 | Impossible value |
+| 8 | Result (W/L/T) matches the score | Impossible value |
+| 9 | Rest days are between 3 and 21 | Impossible value |
+| 10 | One-way travel is under 10,000 miles | Impossible value |
+| 11 | Weather is in a realistic range (temp -30 to 120°F, wind 0–80 mph, rain ≥ 0) | Impossible value |
+| 12 | A true home game (not neutral or international) has under 50 miles of travel | Failed join / data quirk |
+| 13 | Every game has stadium coordinates (travel can be calculated) | Failed join |
+| 14 | Every completed game has weather | Failed join |
+| 15 | Every past-season game is completed | Missing outcome |
 
 ## Validation table
 
 The rows that break each rule.
 
+```{r validation-checks}
+expected_games <- function(season) if_else(season <= 2020, 16, 17)
+
+checks <- list(
+  "1. Team appears twice in a game"     = tg |> count(game_id, team) |> filter(n > 1),
+  "2. Game without exactly 2 rows"      = tg |> count(game_id) |> filter(n != 2),
+  "3. Wrong number of games in season"  = tg |> count(season, team) |> filter(n != expected_games(season)),
+  "4. Invalid team code"                = tg |> filter(!team %in% valid_teams | !opponent %in% valid_teams),
+  "5. Team plays itself"                = tg |> filter(team == opponent),
+  "6. Week out of range"                = tg |> filter(week < 1 | week > 18),
+  "7. Impossible score"                 = tg |> filter(points_for < 0 | points_for > 80),
+  "8. Result does not match score"      = tg |> filter((result == "W" & points_for <= points_against) |
+                                                       (result == "L" & points_for >= points_against)),
+  "9. Impossible rest days"             = tg |> filter(rest_days < 3 | rest_days > 21),
+  "10. Impossible travel distance"      = tg |> filter(travel_miles > 10000),
+  "11. Unrealistic weather"             = tg |> filter(temp_max_f < -30 | temp_max_f > 120 |
+                                                       wind_max_mph < 0 | wind_max_mph > 80 | precip_in < 0),
+  "12. Home game with travel > 50 miles" = tg |> filter(home_away == "home", !international,
+                                                        !coalesce(neutral_site, FALSE), travel_miles > 50),
+  "13. Missing stadium coordinates"     = tg |> filter(is.na(travel_miles)),
+  "14. Completed game missing weather"  = tg |> filter(completed, is.na(temp_max_f)),
+  "15. Past-season game not completed"  = tg |> filter(season < 2026, !completed)
+)
+
+validation_table <- tibble(
+  rule         = names(checks),
+  rows_flagged = map_int(checks, nrow),
+  action = c(
+    "None needed",
+    "None needed",
+    "None needed",
+    "None needed",
+    "None needed",
+    "None needed",
+    "None needed",
+    "None needed",
+    "None needed",
+    "None needed",
+    "None needed",
+    "Reviewed: 49ers 2020 Weeks 13, 14, 17 played 'home' games in Arizona (COVID restrictions in Santa Clara County); Saints 2021 Week 1 'home' game moved to Jacksonville (Hurricane Ida). Kept, because the team actually traveled.",
+    "None needed (coordinates for Madrid and Munich were fixed by hand in 02_clean)",
+    "Kept; weather left blank. These are games at the Madrid and Munich stadiums, which were not in the weather pull.",
+    "Kept for schedule metrics; excluded from win/loss. 2022 Week 17 Bills at Bengals was canceled after Damar Hamlin's on-field cardiac arrest."
+    )
+)
+
+validation_table
+```
+
+Rows behind each rule that flagged something:
+
+```{r flagged-rows}
+checks |>
+  keep(~ nrow(.x) > 0) |>
+  map(~ .x |> select(any_of(c("season", "week", "team", "opponent", "home_away",
+                              "venue", "home_venue", "travel_miles", "completed"))))
+```
+
+Issues found and fixed earlier in the pipeline (before this final check):
+
+```{r upstream-issues}
+tribble(
+  ~step,         ~issue,                                                        ~rows, ~action,
+  "01_acquire",  "Pro-Football-Reference blocked automated requests (HTTP 403)", NA,    "Dropped source; team records calculated from ESPN scores",
+  "02_clean",    "Postponed game listed twice (2017 TB-MIA, Hurricane Irma)",    1,     "Kept the completed version",
+  "02_clean",    "Relocated team codes (STL, SD, OAK)",                          NA,    "Recoded to current franchise codes",
+  "02_clean",    "Wikipedia match missing or wrong (Madrid, Munich)",            2,     "Coordinates fixed by hand",
+  "02_clean",    "Stadiums not on Wikipedia's current list (old or international)", 23, "Roof type assumed (2 old domes = Fixed, rest = Open)"
+)
+```
+
 ## Descriptive summaries
 
 Summary statistics, data quality checks, and exploratory charts.
+
+### Summary statistics
+
+```{r skim}
+tg |>
+  select(travel_miles, tz_crossed, rest_days, rest_diff, temp_max_f, wind_max_mph,
+         precip_in, points_for, points_against) |>
+  skim()
+```
+
+```{r season-summary}
+tg |>
+  filter(home_away == "away") |>
+  group_by(season) |>
+  summarise(
+    road_games          = n(),
+    avg_miles           = round(mean(travel_miles, na.rm = TRUE)),
+    pct_short_week      = round(mean(short_week, na.rm = TRUE) * 100, 1),
+    pct_early_bodyclock = round(mean(early_body_clock, na.rm = TRUE) * 100, 1),
+    pct_cold            = round(mean(cold_game, na.rm = TRUE) * 100, 1),
+    international       = sum(international)
+  )
+```
+
+### Exploratory charts
+
+```{r chart-travel}
+tg |>
+  filter(home_away == "away") |>
+  ggplot(aes(travel_miles)) +
+  geom_histogram(binwidth = 250) +
+  labs(title = "One-way travel miles for road games (2015–2026)",
+       x = "Miles", y = "Road games") +
+  theme_minimal()
+```
+
+```{r chart-team-miles}
+tg |>
+  group_by(team) |>
+  summarise(avg_round_trip_miles = sum(travel_miles, na.rm = TRUE) * 2 / n_distinct(season)) |>
+  ggplot(aes(reorder(team, avg_round_trip_miles), avg_round_trip_miles)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Average round-trip miles per season by team",
+       x = NULL, y = "Miles per season") +
+  theme_minimal()
+```
+
+```{r chart-rest}
+tg |>
+  filter(completed, !is.na(rest_diff)) |>
+  mutate(rest_edge = case_when(
+    rest_diff <= -3 ~ "3+ fewer days",
+    rest_diff <   0 ~ "1-2 fewer days",
+    rest_diff ==  0 ~ "Same rest",
+    rest_diff <=  2 ~ "1-2 more days",
+    TRUE            ~ "3+ more days"
+  ),
+  rest_edge = factor(rest_edge, levels = c("3+ fewer days", "1-2 fewer days", "Same rest",
+                                           "1-2 more days", "3+ more days"))) |>
+  group_by(rest_edge) |>
+  summarise(win_pct = mean(win_value), games = n()) |>
+  ggplot(aes(rest_edge, win_pct)) +
+  geom_col() +
+  geom_hline(yintercept = 0.5, linetype = "dashed") +
+  labs(title = "Win % by rest compared with opponent",
+       x = NULL, y = "Win %") +
+  theme_minimal()
+```
+
+### Team-season summary for the dashboard
+
+What one row is: one team in one season, with its schedule factors, a combined schedule difficulty score, and its record.
+
+The difficulty score averages five standardized factors within each season: round-trip miles, rest disadvantage, short weeks, early body-clock kickoffs, and late-season northern road games (outdoor, December–January, north of latitude 38). Higher = harder schedule.
+
+```{r team-season}
+z <- function(x) if (isTRUE(sd(x) > 0)) as.numeric(scale(x)) else rep(0, length(x))
+
+team_season <- tg |>
+  group_by(season, team) |>
+  summarise(
+    games            = n(),
+    round_trip_miles = round(sum(travel_miles, na.rm = TRUE) * 2),
+    tz_crossed       = sum(tz_crossed, na.rm = TRUE) * 2,
+    short_weeks      = sum(short_week, na.rm = TRUE),
+    short_week_road  = sum(short_week_road, na.rm = TRUE),
+    net_rest_days    = sum(rest_diff, na.rm = TRUE),
+    early_body_clock = sum(early_body_clock, na.rm = TRUE),
+    cold_road_games  = sum(home_away == "away" & !indoor & month(game_date) %in% c(12, 1) &
+                           game_lat >= 38, na.rm = TRUE),
+    primetime_games  = sum(primetime),
+    intl_games       = sum(international),
+    games_played     = sum(completed),
+    wins             = sum(win_value, na.rm = TRUE),
+    win_pct          = wins / games_played,
+    point_diff       = sum(points_for - points_against, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  group_by(season) |>
+  mutate(
+    difficulty_score = (z(round_trip_miles) + z(-net_rest_days) + z(short_weeks) +
+                        z(early_body_clock) + z(cold_road_games)) / 5,
+    difficulty_rank  = min_rank(desc(difficulty_score))
+  ) |>
+  ungroup()
+
+write_csv(team_season, "../data/processed/team_season_summary.csv")
+
+# Hardest 2026 schedules
+team_season |>
+  filter(season == 2026) |>
+  arrange(difficulty_rank) |>
+  select(team, difficulty_rank, difficulty_score, round_trip_miles, net_rest_days,
+         short_weeks, early_body_clock, cold_road_games) |>
+  head(5)
+```
+
+```{r chart-difficulty-vs-wins}
+# Does a harder schedule mean fewer wins? (completed seasons only)
+season_done <- team_season |> filter(season <= 2025)
+
+cor(season_done$difficulty_score, season_done$win_pct)
+
+season_done |>
+  ggplot(aes(difficulty_score, win_pct)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(title = "Schedule difficulty vs. win % (2015–2025)",
+       x = "Schedule difficulty score (higher = harder)", y = "Win %") +
+  theme_minimal()
+```

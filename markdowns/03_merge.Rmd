@@ -163,7 +163,7 @@ What one row is: one team in one NFL regular-season game (2015–2026).
 team_games_final <- team_games |>
   select(season, week, game_id, game_date, weekday, kickoff_hour_et, primetime,
          team, opponent, home_away, venue, international, neutral_site, roof_type, indoor,
-         home_venue, travel_miles, tz_crossed, body_clock_hour, early_body_clock,
+         game_lat, game_lon, home_venue, travel_miles, tz_crossed, body_clock_hour, early_body_clock,
          rest_days, opp_rest_days, rest_diff, short_week, off_bye, short_week_road,
          temp_max_f, temp_min_f, precip_in, wind_max_mph, cold_game, windy_game, bad_weather,
          completed, points_for, points_against, result, win_value) |>

@@ -10,18 +10,193 @@ output:
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 ```
 
-## Source 1: [name] ([web scraping / API / LLM extraction])
+```{r packages}
+library(tidyverse)
+library(httr2)
+library(rvest)
 
-What one row is: [ ]
+dir.create("../data/raw", recursive = TRUE, showWarnings = FALSE)
+```
 
-## Source 2: [name]
+## Source 1: ESPN scoreboard (API)
 
-What one row is: [ ]
+What one row is: one NFL regular-season game (home team, away team, score, kickoff time, stadium).
 
-## Source 3: [name]
+```{r espn-function}
+get_espn_week <- function(season, week) {
+  resp <- request("https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard") |>
+    req_url_query(dates = season, seasontype = 2, week = week) |>
+    req_retry(max_tries = 3) |>
+    req_perform()
 
-What one row is: [ ]
+  events <- resp_body_json(resp)$events
+  if (length(events) == 0) return(NULL)
+
+  map_dfr(events, function(e) {
+    comp  <- e$competitions[[1]]
+    teams <- comp$competitors
+    home  <- keep(teams, ~ .x$homeAway == "home")[[1]]
+    away  <- keep(teams, ~ .x$homeAway == "away")[[1]]
+
+    tibble(
+      game_id       = e$id,
+      season        = season,
+      espn_season   = pluck(e, "season", "year", .default = NA),
+      week          = week,
+      kickoff_utc   = e$date,
+      completed     = pluck(e, "status", "type", "completed", .default = NA),
+      venue         = pluck(comp, "venue", "fullName", .default = NA_character_),
+      venue_city    = pluck(comp, "venue", "address", "city", .default = NA_character_),
+      venue_state   = pluck(comp, "venue", "address", "state", .default = NA_character_),
+      venue_country = pluck(comp, "venue", "address", "country", .default = NA_character_),
+      neutral_site  = pluck(comp, "neutralSite", .default = NA),
+      attendance    = as.numeric(pluck(comp, "attendance", .default = NA)),
+      home_team     = home$team$abbreviation,
+      home_name     = home$team$displayName,
+      home_score    = as.numeric(pluck(home, "score", .default = NA)),
+      away_team     = away$team$abbreviation,
+      away_name     = away$team$displayName,
+      away_score    = as.numeric(pluck(away, "score", .default = NA))
+    )
+  })
+}
+```
+
+```{r espn-test}
+# Quick test: Week 1 of 2024 should return 16 games
+test_week <- get_espn_week(2024, 1)
+test_week
+```
+
+```{r espn-pull}
+grid <- expand_grid(season = 2015:2026, week = 1:18)
+
+espn_games <- pmap_dfr(grid, function(season, week) {
+  Sys.sleep(0.3)  # be polite to the API
+  get_espn_week(season, week)
+})
+
+write_csv(espn_games, "../data/raw/espn_games_raw.csv")
+nrow(espn_games)
+```
+
+## Source 2: Wikipedia (API + web scraping)
+
+### 2a. Stadium coordinates (Wikipedia API)
+
+What one row is: one stadium where an NFL game was played, with its latitude and longitude.
+
+```{r wiki-coords}
+get_wiki_coords <- function(venue_name) {
+  resp <- request("https://en.wikipedia.org/w/api.php") |>
+    req_url_query(action = "query", format = "json", generator = "search",
+                  gsrsearch = venue_name, gsrlimit = 1, prop = "coordinates") |>
+    req_user_agent("ISA 401 student project (eastonmj@miamioh.edu)") |>
+    req_retry(max_tries = 3) |>
+    req_perform()
+
+  pages <- resp_body_json(resp)$query$pages
+  if (is.null(pages)) {
+    return(tibble(venue = venue_name, wiki_title = NA_character_,
+                  lat = NA_real_, lon = NA_real_))
+  }
+  p <- pages[[1]]
+  tibble(
+    venue      = venue_name,
+    wiki_title = p$title,
+    lat        = pluck(p, "coordinates", 1, "lat", .default = NA_real_),
+    lon        = pluck(p, "coordinates", 1, "lon", .default = NA_real_)
+  )
+}
+
+venues <- espn_games |> distinct(venue) |> drop_na() |> pull(venue)
+
+stadium_coords <- map_dfr(venues, function(v) {
+  Sys.sleep(0.3)
+  get_wiki_coords(v)
+})
+
+write_csv(stadium_coords, "../data/raw/stadium_coords_raw.csv")
+stadium_coords
+```
+
+### 2b. Stadium details (web scraping)
+
+What one row is: one current NFL stadium (name, capacity, location, surface, roof type, team).
+
+
+```{r stadium-scrape}
+stadium_page <- request("https://en.wikipedia.org/wiki/List_of_current_National_Football_League_stadiums") |>
+  req_user_agent("ISA 401 student project (eastonmj@miamioh.edu)") |>
+  req_perform() |>
+  resp_body_string() |>
+  read_html()
+
+stadium_info <- stadium_page |>
+  html_elements("table.wikitable") |>
+  html_table() |>
+  keep(~ any(str_detect(names(.x), "Roof"))) |>
+  pluck(1)
+
+write_csv(stadium_info, "../data/raw/stadium_info_raw.csv")
+stadium_info
+```
+
+## Source 3: Game-day weather (Open-Meteo API)
+
+What one row is: the weather at one stadium on one game day (high/low temperature, rain, max wind).
+
+```{r weather-function}
+get_weather <- function(lat, lon, game_date) {
+  d <- request("https://archive-api.open-meteo.com/v1/archive") |>
+    req_url_query(
+      latitude = lat, longitude = lon,
+      start_date = game_date, end_date = game_date,
+      daily = "temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max",
+      temperature_unit = "fahrenheit", wind_speed_unit = "mph",
+      precipitation_unit = "inch", timezone = "auto"
+    ) |>
+    req_retry(max_tries = 3) |>
+    req_perform() |>
+    resp_body_json() |>
+    pluck("daily")
+
+  tibble(
+    temp_max_f  = pluck(d, "temperature_2m_max", 1, .default = NA_real_),
+    temp_min_f  = pluck(d, "temperature_2m_min", 1, .default = NA_real_),
+    precip_in   = pluck(d, "precipitation_sum", 1, .default = NA_real_),
+    wind_max_mph = pluck(d, "wind_speed_10m_max", 1, .default = NA_real_)
+  )
+}
+
+# Quick test: Bills home game in Buffalo, Jan 2025
+get_weather(42.774, -78.787, "2025-01-12")
+```
+
+```{r weather-pull}
+# One request per stadium per game day (completed games only)
+weather_requests <- espn_games |>
+  filter(completed) |>
+  mutate(game_date = as.character(as.Date(with_tz(ymd_hm(kickoff_utc), "America/New_York")))) |>
+  distinct(venue, game_date) |>
+  inner_join(stadium_coords, by = "venue") |>
+  filter(!is.na(lat), !is.na(lon))
+
+weather_raw <- pmap_dfr(weather_requests, function(venue, game_date, lat, lon, ...) {
+  Sys.sleep(0.2)  # Open-Meteo allows ~600 requests per minute
+  get_weather(lat, lon, game_date) |>
+    mutate(venue = venue, game_date = game_date, .before = 1)
+})
+
+write_csv(weather_raw, "../data/raw/weather_raw.csv")
+nrow(weather_raw)
+```
 
 ## Save the raw data
 
-Write each source to `../data/raw/`.
+All sources are saved to `../data/raw/`:
+
+- `espn_games_raw.csv` (ESPN API)
+- `stadium_coords_raw.csv` (Wikipedia API)
+- `stadium_info_raw.csv` (Wikipedia scrape)
+- `weather_raw.csv` (Open-Meteo API)

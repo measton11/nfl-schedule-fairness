@@ -10,16 +10,164 @@ output:
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 ```
 
+```{r packages}
+library(tidyverse)
+library(geosphere)
+
+games    <- read_csv("../data/processed/games_clean.csv",
+                     col_types = cols(game_id = col_character()))
+stadiums <- read_csv("../data/processed/stadiums_clean.csv")
+weather  <- read_csv("../data/processed/weather_clean.csv")
+```
+
 ## Keys
 
 Which columns link the sources, and how you made them match.
 
+| Join | Key | How it was made to match |
+|---|---|---|
+| ESPN games → Wikipedia stadiums | `venue` | Stadium coordinates were pulled from Wikipedia using ESPN's exact venue name, so the names match by design. Renamed stadiums (e.g., SDCCU Stadium) were matched to their current Wikipedia page, and two bad matches (Madrid, Munich) were fixed by hand in `02_clean.Rmd`. |
+| ESPN games → Open-Meteo weather | `venue` + `game_date` | Weather was requested for each venue on each game date, with the date converted from UTC to Eastern time so late-night games land on the correct day. |
+| Team → home stadium | `season` + `team` | Each team's home stadium is the venue where it played most of its non-neutral, non-international home games that season. This handles relocations (Rams, Chargers, Raiders). Old team codes were standardized in `02_clean.Rmd`. |
+| Team → opponent's rest | `game_id` + `opponent` | Each game appears twice (once per team), so a team's opponent row is found with the same `game_id`. |
+
 ## Join
+
+### 1. Add stadium and weather details to each game
+
+```{r join-game-details}
+games_full <- games |>
+  left_join(stadiums |> select(venue, game_lat = lat, game_lon = lon, roof_type, indoor),
+            by = "venue") |>
+  left_join(weather |> select(venue, game_date, temp_max_f, temp_min_f, precip_in, wind_max_mph),
+            by = c("venue", "game_date"))
+```
+
+### 2. One row per team per game
+
+```{r team-games}
+game_cols <- c("game_id", "season", "week", "game_date", "weekday", "kickoff_hour_et",
+               "primetime", "international", "neutral_site", "completed", "venue",
+               "game_lat", "game_lon", "roof_type", "indoor",
+               "temp_max_f", "temp_min_f", "precip_in", "wind_max_mph")
+
+team_games <- bind_rows(
+  games_full |>
+    select(all_of(game_cols), team = home_team, opponent = away_team,
+           points_for = home_score, points_against = away_score) |>
+    mutate(home_away = "home"),
+  games_full |>
+    select(all_of(game_cols), team = away_team, opponent = home_team,
+           points_for = away_score, points_against = home_score) |>
+    mutate(home_away = "away")
+)
+```
+
+### 3. Add each team's home stadium by season
+
+```{r home-base}
+home_base <- games_full |>
+  filter(!coalesce(neutral_site, FALSE), !international) |>
+  count(season, team = home_team, home_venue = venue, home_lat = game_lat,
+        home_lon = game_lon, home_indoor = indoor) |>
+  group_by(season, team) |>
+  slice_max(n, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  select(-n)
+
+team_games <- team_games |>
+  left_join(home_base, by = c("season", "team"))
+```
+
+### 4. Calculate the schedule factors and add opponent rest
+
+```{r schedule-factors}
+team_games <- team_games |>
+  arrange(team, game_date) |>
+  group_by(team, season) |>
+  mutate(rest_days = as.numeric(game_date - lag(game_date))) |>
+  ungroup() |>
+  mutate(
+    # Travel (one-way miles from home stadium; 0 for home games)
+    travel_miles     = distHaversine(cbind(home_lon, home_lat), cbind(game_lon, game_lat)) / 1609.34,
+    tz_crossed       = abs(round((game_lon - home_lon) / 15)),
+    # Body clock: kickoff hour in the team's home time zone (Eastern = longitude -75)
+    body_clock_hour  = kickoff_hour_et + round((home_lon + 75) / 15),
+    early_body_clock = body_clock_hour <= 10,
+    # Rest
+    short_week       = rest_days <= 5,
+    off_bye          = rest_days >= 13,
+    short_week_road  = short_week & travel_miles > 100,
+    # Weather (outdoor games only)
+    cold_game        = !indoor & temp_max_f < 40,
+    windy_game       = !indoor & wind_max_mph >= 20,
+    bad_weather      = cold_game | windy_game | (!indoor & precip_in >= 0.25),
+    # Outcome (completed games only)
+    result = case_when(
+      !completed ~ NA_character_,
+      points_for >  points_against ~ "W",
+      points_for <  points_against ~ "L",
+      points_for == points_against ~ "T"
+    ),
+    win_value = case_when(result == "W" ~ 1, result == "T" ~ 0.5, result == "L" ~ 0)
+  )
+
+opp_rest <- team_games |> select(game_id, opponent = team, opp_rest_days = rest_days)
+
+team_games <- team_games |>
+  left_join(opp_rest, by = c("game_id", "opponent")) |>
+  mutate(rest_diff = rest_days - opp_rest_days)
+```
 
 ## Check the join
 
 Rows before and after each join, and the rows that did not match.
 
+```{r check-rows}
+tibble(
+  step = c("Games (clean)", "Games + stadiums + weather",
+           "Team-games (2 per game)", "Home stadiums (team-seasons)", "Team-games (final)"),
+  rows = c(nrow(games), nrow(games_full), nrow(games) * 2,
+           nrow(home_base), nrow(team_games))
+)
+```
+
+Expected: games stay at 3,168 after the left joins (no rows added or lost), team-games = 6,336, and home stadiums = 384 (32 teams × 12 seasons).
+
+```{r check-unmatched}
+# Games whose venue did not match a stadium with coordinates
+games_full |> filter(is.na(game_lat)) |> count(venue)
+
+# Completed games with no weather match
+games_full |> filter(completed, is.na(temp_max_f)) |> count(season, venue)
+
+# Team-games with no home stadium match
+team_games |> filter(is.na(home_venue)) |> count(season, team)
+```
+
+```{r check-travel}
+# Sanity check vs. published 2026 travel totals (49ers ~38,000 miles, most in the NFL)
+team_games |>
+  filter(season == 2026) |>
+  group_by(team) |>
+  summarise(round_trip_miles = round(sum(travel_miles, na.rm = TRUE) * 2)) |>
+  arrange(desc(round_trip_miles)) |>
+  head(5)
+```
+
 ## Save the final dataset
 
-Write to `../data/processed/`.
+What one row is: one team in one NFL regular-season game (2015–2026).
+
+```{r save}
+team_games_final <- team_games |>
+  select(season, week, game_id, game_date, weekday, kickoff_hour_et, primetime,
+         team, opponent, home_away, venue, international, neutral_site, roof_type, indoor,
+         home_venue, travel_miles, tz_crossed, body_clock_hour, early_body_clock,
+         rest_days, opp_rest_days, rest_diff, short_week, off_bye, short_week_road,
+         temp_max_f, temp_min_f, precip_in, wind_max_mph, cold_game, windy_game, bad_weather,
+         completed, points_for, points_against, result, win_value) |>
+  arrange(season, week, game_id, home_away)
+
+write_csv(team_games_final, "../data/processed/team_games_final.csv")
+```

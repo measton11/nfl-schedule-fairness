@@ -1,5 +1,5 @@
 ---
-title: "02 Clean and Transform"
+title: "02 Clean"
 output:
   html_document:
     toc: true
@@ -10,14 +10,117 @@ output:
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 ```
 
+```{r packages}
+library(tidyverse)
+library(janitor)
+
+dir.create("../data/processed", recursive = TRUE, showWarnings = FALSE)
+```
+
 ## Read the raw data
 
-Read from `../data/raw/`.
+```{r read}
+games_raw   <- read_csv("../data/raw/espn_games_raw.csv",
+                        col_types = cols(game_id = col_character(),
+                                         kickoff_utc = col_character()))
+coords_raw  <- read_csv("../data/raw/stadium_coords_raw.csv")
+stadium_raw <- read_csv("../data/raw/stadium_info_raw.csv")
+weather_raw <- read_csv("../data/raw/weather_raw.csv")
+```
 
-## Clean each source
+## Clean the games
 
-Types, formats, missing values, duplicates.
+Issues handled:
+
+- **Duplicates:** ESPN lists postponed games twice (e.g., the 2017 Buccaneers–Dolphins game moved from Week 1 to Week 11 because of Hurricane Irma). We keep one row per matchup per season, preferring the completed game.
+- **Time zones:** ESPN gives kickoff in UTC, so we convert it to Eastern time to get the game date, day of week, and primetime flag.
+- **Relocated teams:** old team codes (St. Louis Rams, San Diego Chargers, Oakland Raiders) are recoded to the current franchise code so each team is one code across all seasons.
+- **International games:** flagged using the venue address (no US state).
+
+```{r clean-games}
+team_fix <- c(STL = "LAR", LA = "LAR", SD = "LAC", OAK = "LV", WAS = "WSH")
+
+games_clean <- games_raw |>
+  arrange(desc(completed)) |>
+  distinct(season, home_team, away_team, .keep_all = TRUE) |>
+  mutate(
+    kickoff_utc     = ymd_hm(kickoff_utc),
+    kickoff_et      = with_tz(kickoff_utc, "America/New_York"),
+    game_date       = as.Date(kickoff_et),
+    weekday         = wday(kickoff_et, label = TRUE),
+    kickoff_hour_et = hour(kickoff_et),
+    primetime       = kickoff_hour_et >= 19,
+    home_team       = coalesce(team_fix[home_team], home_team),
+    away_team       = coalesce(team_fix[away_team], away_team),
+    international   = is.na(venue_state)
+  ) |>
+  select(-any_of("espn_season"))
+
+# Checks
+nrow(games_raw) - nrow(games_clean)                         # duplicates removed
+n_distinct(c(games_clean$home_team, games_clean$away_team)) # should be 32
+games_clean |> filter(international) |> count(season, venue)
+```
+
+## Clean the stadiums
+
+Issues handled:
+
+- **Bad matches:** Wikipedia had no coordinates for Santiago Bernabéu (Madrid) and matched "FC Bayern Munich Stadium" to the wrong page. Both are fixed by hand.
+- **Renamed stadiums:** we join on the Wikipedia page title, not the ESPN name, because old names (e.g., SDCCU Stadium) redirect to the same page.
+- **Missing roof type:** demolished and international stadiums are not in Wikipedia's current-stadium list. The two old domes (Georgia Dome, Dome at America's Center) are set to "Fixed"; the rest are open-air. These are flagged as `roof_source = "assumed"`.
+
+```{r clean-stadiums}
+coords_clean <- coords_raw |>
+  mutate(
+    lat = case_when(str_detect(venue, "Bernab") ~ 40.4531,
+                    venue == "FC Bayern Munich Stadium" ~ 48.2188,
+                    TRUE ~ lat),
+    lon = case_when(str_detect(venue, "Bernab") ~ -3.6883,
+                    venue == "FC Bayern Munich Stadium" ~ 11.6248,
+                    TRUE ~ lon),
+    wiki_title = if_else(venue == "FC Bayern Munich Stadium", "Allianz Arena", wiki_title)
+  )
+
+stadium_info_clean <- stadium_raw |>
+  clean_names() |>
+  select(stadium = matches("^name"), roof_type = matches("roof"),
+         capacity = matches("capacity")) |>
+  mutate(across(everything(), ~ str_squish(str_remove_all(as.character(.x), "\\[.*?\\]"))),
+         capacity = parse_number(capacity)) |>
+  distinct(stadium, .keep_all = TRUE)
+
+stadiums_clean <- coords_clean |>
+  left_join(stadium_info_clean, by = c("wiki_title" = "stadium")) |>
+  mutate(
+    roof_source = if_else(is.na(roof_type), "assumed", "wikipedia"),
+        roof_type = case_when(
+      str_detect(roof_type, "Open") ~ "Open",
+      roof_type %in% c("Dome", "Skylight") ~ "Fixed",
+      !is.na(roof_type) ~ roof_type,
+      wiki_title %in% c("Georgia Dome", "The Dome at America's Center") ~ "Fixed",
+      TRUE ~ "Open"
+    ),
+    indoor = roof_type != "Open"
+  )
+
+stadiums_clean |> count(roof_type, roof_source)
+```
+
+## Clean the weather
+
+```{r clean-weather}
+weather_clean <- weather_raw |>
+  distinct(venue, game_date, .keep_all = TRUE) |>
+  mutate(game_date = as.Date(game_date))
+
+summary(weather_clean)
+```
 
 ## Save the cleaned data
 
-Write to `../data/processed/`.
+```{r save}
+write_csv(games_clean,    "../data/processed/games_clean.csv")
+write_csv(stadiums_clean, "../data/processed/stadiums_clean.csv")
+write_csv(weather_clean,  "../data/processed/weather_clean.csv")
+```

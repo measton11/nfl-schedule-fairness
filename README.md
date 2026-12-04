@@ -14,7 +14,7 @@ ISA 401 Final Project, Fall 2026, Team 19, Section A
 
 | Member | What I built | Portfolio project entry |
 |---|---|---|
-| Matt Easton (solo) | Everything: API pulls, web scraping, cleaning, merge, validation, and the Tableau Story | [PORTFOLIO LINK] |
+| Matt Easton (solo) | Everything: API pulls, web scraping, cleaning, merge, validation, and the Tableau Story | https://measton11.github.io/portfolio/#nfl-schedule-fairness |
 
 ## The Question
 

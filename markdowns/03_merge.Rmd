@@ -169,5 +169,5 @@ team_games_final <- team_games |>
          completed, points_for, points_against, result, win_value) |>
   arrange(season, week, game_id, home_away)
 
-write_csv(team_games_final, "../data/processed/team_games_final.csv")
+write_csv(team_games_final, "../data/processed/team_games_final.csv", na = "")
 ```

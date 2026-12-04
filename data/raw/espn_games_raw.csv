@@ -3075,7 +3075,7 @@ game_id,season,espn_season,week,kickoff_utc,completed,venue,venue_city,venue_sta
 401873091,2026,2026,12,2026-11-29T21:25Z,TRUE,Levi's Stadium,Santa Clara,CA,USA,FALSE,71797,SF,San Francisco 49ers,20,SEA,Seattle Seahawks,17
 401873086,2026,2026,12,2026-11-30T01:20Z,TRUE,Huntington Bank Field,Cleveland,OH,USA,FALSE,64675,CLE,Cleveland Browns,13,LV,Las Vegas Raiders,16
 401873094,2026,2026,12,2026-12-01T01:15Z,TRUE,Raymond James Stadium,Tampa,FL,USA,FALSE,60985,TB,Tampa Bay Buccaneers,20,CAR,Carolina Panthers,38
-401873096,2026,2026,13,2026-12-04T01:15Z,FALSE,SoFi Stadium,Inglewood,CA,USA,FALSE,0,LAR,Los Angeles Rams,0,KC,Kansas City Chiefs,0
+401873096,2026,2026,13,2026-12-04T01:15Z,TRUE,SoFi Stadium,Inglewood,CA,USA,FALSE,72662,LAR,Los Angeles Rams,10,KC,Kansas City Chiefs,17
 401873098,2026,2026,13,2026-12-06T18:00Z,FALSE,Mercedes-Benz Stadium,Atlanta,GA,USA,FALSE,0,ATL,Atlanta Falcons,0,DET,Detroit Lions,0
 401873100,2026,2026,13,2026-12-06T18:00Z,FALSE,Soldier Field,Chicago,IL,USA,FALSE,0,CHI,Chicago Bears,0,JAX,Jacksonville Jaguars,0
 401873097,2026,2026,13,2026-12-06T18:00Z,FALSE,Huntington Bank Field,Cleveland,OH,USA,FALSE,0,CLE,Cleveland Browns,0,CIN,Cincinnati Bengals,0
@@ -3090,6 +3090,7 @@ game_id,season,espn_season,week,kickoff_utc,completed,venue,venue_city,venue_sta
 401873107,2026,2026,13,2026-12-07T01:20Z,FALSE,Acrisure Stadium,Pittsburgh,PA,USA,FALSE,0,PIT,Pittsburgh Steelers,0,HOU,Houston Texans,0
 401873108,2026,2026,13,2026-12-08T01:15Z,FALSE,Lumen Field,Seattle,WA,USA,FALSE,0,SEA,Seattle Seahawks,0,DAL,Dallas Cowboys,0
 401873109,2026,2026,14,2026-12-11T01:15Z,FALSE,Gillette Stadium,Foxborough,MA,USA,FALSE,0,NE,New England Patriots,0,MIN,Minnesota Vikings,0
+401873119,2026,2026,14,2026-12-13T18:00Z,FALSE,Paycor Stadium,Cincinnati,OH,USA,FALSE,0,CIN,Cincinnati Bengals,0,KC,Kansas City Chiefs,0
 401873110,2026,2026,14,2026-12-13T18:00Z,FALSE,Huntington Bank Field,Cleveland,OH,USA,FALSE,0,CLE,Cleveland Browns,0,ATL,Atlanta Falcons,0
 401873117,2026,2026,14,2026-12-13T18:00Z,FALSE,Ford Field,Detroit,MI,USA,FALSE,0,DET,Detroit Lions,0,TEN,Tennessee Titans,0
 401873111,2026,2026,14,2026-12-13T18:00Z,FALSE,Hard Rock Stadium,Miami Gardens,FL,USA,FALSE,0,MIA,Miami Dolphins,0,CHI,Chicago Bears,0
@@ -3099,7 +3100,6 @@ game_id,season,espn_season,week,kickoff_utc,completed,venue,venue_city,venue_sta
 401873115,2026,2026,14,2026-12-13T18:00Z,FALSE,Bank of America Stadium,Charlotte,NC,USA,FALSE,0,CAR,Carolina Panthers,0,NO,New Orleans Saints,0
 401873116,2026,2026,14,2026-12-13T18:00Z,FALSE,M&T Bank Stadium,Baltimore,MD,USA,FALSE,0,BAL,Baltimore Ravens,0,TB,Tampa Bay Buccaneers,0
 401873118,2026,2026,14,2026-12-13T21:05Z,FALSE,Allegiant Stadium,Las Vegas,NV,USA,FALSE,0,LV,Las Vegas Raiders,0,LAC,Los Angeles Chargers,0
-401873119,2026,2026,14,2026-12-13T21:25Z,FALSE,Paycor Stadium,Cincinnati,OH,USA,FALSE,0,CIN,Cincinnati Bengals,0,KC,Kansas City Chiefs,0
 401873120,2026,2026,14,2026-12-13T21:25Z,FALSE,Levi's Stadium,Santa Clara,CA,USA,FALSE,0,SF,San Francisco 49ers,0,LAR,Los Angeles Rams,0
 401873121,2026,2026,14,2026-12-13T21:25Z,FALSE,Lumen Field,Seattle,WA,USA,FALSE,0,SEA,Seattle Seahawks,0,NYG,New York Giants,0
 401873122,2026,2026,14,2026-12-14T01:20Z,FALSE,Lambeau Field,Green Bay,WI,USA,FALSE,0,GB,Green Bay Packers,0,BUF,Buffalo Bills,0

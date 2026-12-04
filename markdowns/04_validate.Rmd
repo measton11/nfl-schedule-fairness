@@ -244,7 +244,7 @@ road_outdoor |>
   group_by(team) |>
   summarise(cold_road_games = sum(cold_game)) |>
   arrange(desc(cold_road_games))
-```
+```  
 
 ### Team-season summary for the dashboard
 
@@ -283,7 +283,7 @@ team_season <- tg |>
   ) |>
   ungroup()
 
-write_csv(team_season, "../data/processed/team_season_summary.csv")
+write_csv(team_season, "../data/processed/team_season_summary.csv", na = "")
 
 # Hardest 2026 schedules
 team_season |>
